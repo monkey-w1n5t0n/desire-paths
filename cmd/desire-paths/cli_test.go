@@ -1,0 +1,532 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestMain builds the CLI binary before running tests
+func TestMain(m *testing.M) {
+	// Build the binary for testing
+	cmd := exec.Command("go", "build", "-o", "desire-paths-test", ".")
+	if err := cmd.Run(); err != nil {
+		panic("failed to build test binary: " + err.Error())
+	}
+
+	// Run tests
+	code := m.Run()
+
+	// Cleanup
+	os.Remove("desire-paths-test")
+
+	os.Exit(code)
+}
+
+// runCLI executes the CLI with the given arguments and returns output
+func runCLI(t *testing.T, args ...string) (string, string, error) {
+	t.Helper()
+	cmd := exec.Command("./desire-paths-test", args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	return stdout.String(), stderr.String(), err
+}
+
+// createTempFile creates a temporary file with the given content
+func createTempFile(t *testing.T, name, content string) string {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatalf("failed to create temp file: %v", err)
+	}
+	return path
+}
+
+func TestVersionCommand(t *testing.T) {
+	stdout, _, err := runCLI(t, "version")
+	if err != nil {
+		t.Fatalf("version command failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "desire-paths") {
+		t.Errorf("expected version output to contain 'desire-paths', got: %s", stdout)
+	}
+}
+
+func TestHelpCommand(t *testing.T) {
+	stdout, _, err := runCLI(t, "--help")
+	if err != nil {
+		t.Fatalf("help command failed: %v", err)
+	}
+
+	// Check for main command groups
+	expectedCommands := []string{"context", "nav", "store", "analyze", "chunk"}
+	for _, cmd := range expectedCommands {
+		if !strings.Contains(stdout, cmd) {
+			t.Errorf("expected help to contain '%s', got: %s", cmd, stdout)
+		}
+	}
+}
+
+func TestContextSignaturesGo(t *testing.T) {
+	goCode := `package main
+
+func main() {
+	fmt.Println("Hello")
+}
+
+func PublicFunction(x int) string {
+	return ""
+}
+
+func privateFunction() bool {
+	return true
+}
+`
+	path := createTempFile(t, "test.go", goCode)
+
+	stdout, _, err := runCLI(t, "context", "signatures", path)
+	if err != nil {
+		t.Fatalf("context signatures failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "PublicFunction") {
+		t.Errorf("expected output to contain 'PublicFunction', got: %s", stdout)
+	}
+}
+
+func TestContextSignaturesPython(t *testing.T) {
+	pyCode := `def main() -> None:
+    print("Hello")
+
+def public_function(x: int) -> str:
+    return ""
+
+def _private_function() -> bool:
+    return True
+
+class MyClass:
+    def __init__(self, value: int):
+        self.value = value
+
+    def get_value(self) -> int:
+        return self.value
+`
+	path := createTempFile(t, "test.py", pyCode)
+
+	stdout, _, err := runCLI(t, "context", "signatures", path, "--all")
+	if err != nil {
+		t.Fatalf("context signatures failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "main") {
+		t.Errorf("expected output to contain 'main', got: %s", stdout)
+	}
+	if !strings.Contains(stdout, "public_function") {
+		t.Errorf("expected output to contain 'public_function', got: %s", stdout)
+	}
+}
+
+func TestContextTypesGo(t *testing.T) {
+	goCode := `package main
+
+type Config struct {
+	Name string
+	Port int
+}
+
+type Handler interface {
+	Handle() error
+}
+`
+	path := createTempFile(t, "test.go", goCode)
+
+	stdout, _, err := runCLI(t, "context", "types", path)
+	if err != nil {
+		t.Fatalf("context types failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "Config") {
+		t.Errorf("expected output to contain 'Config', got: %s", stdout)
+	}
+	if !strings.Contains(stdout, "Handler") {
+		t.Errorf("expected output to contain 'Handler', got: %s", stdout)
+	}
+}
+
+func TestContextTypesPython(t *testing.T) {
+	pyCode := `class Config:
+    name: str
+    port: int
+
+class Handler:
+    def handle(self) -> None:
+        pass
+`
+	path := createTempFile(t, "test.py", pyCode)
+
+	stdout, _, err := runCLI(t, "context", "types", path)
+	if err != nil {
+		t.Fatalf("context types failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "Config") {
+		t.Errorf("expected output to contain 'Config', got: %s", stdout)
+	}
+	if !strings.Contains(stdout, "Handler") {
+		t.Errorf("expected output to contain 'Handler', got: %s", stdout)
+	}
+}
+
+func TestContextImportsGo(t *testing.T) {
+	goCode := `package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+func main() {}
+`
+	path := createTempFile(t, "test.go", goCode)
+
+	stdout, _, err := runCLI(t, "context", "imports", path)
+	if err != nil {
+		t.Fatalf("context imports failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "fmt") {
+		t.Errorf("expected output to contain 'fmt', got: %s", stdout)
+	}
+}
+
+func TestContextImportsPython(t *testing.T) {
+	pyCode := `import os
+import sys
+from typing import List, Dict
+from pathlib import Path
+`
+	path := createTempFile(t, "test.py", pyCode)
+
+	stdout, _, err := runCLI(t, "context", "imports", path)
+	if err != nil {
+		t.Fatalf("context imports failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "os") {
+		t.Errorf("expected output to contain 'os', got: %s", stdout)
+	}
+}
+
+func TestContextSummary(t *testing.T) {
+	goCode := `package main
+
+import "fmt"
+
+func main() {
+	fmt.Println("Hello")
+}
+`
+	path := createTempFile(t, "test.go", goCode)
+
+	stdout, _, err := runCLI(t, "context", "summary", path)
+	if err != nil {
+		t.Fatalf("context summary failed: %v", err)
+	}
+
+	// Check for typical summary fields
+	if !strings.Contains(stdout, "Lines") || !strings.Contains(stdout, "Package") {
+		t.Errorf("expected summary output with Lines and Package, got: %s", stdout)
+	}
+}
+
+func TestNavDeps(t *testing.T) {
+	goCode := `package main
+
+import (
+	"fmt"
+	"os"
+)
+
+func main() {
+	fmt.Println(os.Getenv("HOME"))
+}
+`
+	path := createTempFile(t, "test.go", goCode)
+
+	stdout, _, err := runCLI(t, "nav", "deps", path)
+	if err != nil {
+		t.Fatalf("nav deps failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "fmt") {
+		t.Errorf("expected output to contain 'fmt', got: %s", stdout)
+	}
+}
+
+func TestAnalyzePatterns(t *testing.T) {
+	goCode := `package main
+
+// TODO: implement this
+func placeholder() {
+	// FIXME: this is broken
+	// HACK: temporary workaround
+}
+`
+	path := createTempFile(t, "test.go", goCode)
+
+	stdout, _, err := runCLI(t, "analyze", "patterns", "todo", "--in", filepath.Dir(path))
+	if err != nil {
+		t.Fatalf("analyze patterns failed: %v", err)
+	}
+
+	if !strings.Contains(strings.ToLower(stdout), "todo") && !strings.Contains(stdout, "implement") {
+		t.Errorf("expected output to contain TODO pattern, got: %s", stdout)
+	}
+}
+
+func TestAnalyzeComplexity(t *testing.T) {
+	goCode := `package main
+
+func main() {
+	if true {
+		for i := 0; i < 10; i++ {
+			if i > 5 {
+				fmt.Println(i)
+			}
+		}
+	}
+}
+`
+	path := createTempFile(t, "test.go", goCode)
+
+	stdout, _, err := runCLI(t, "analyze", "complexity", path)
+	if err != nil {
+		t.Fatalf("analyze complexity failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "lines") {
+		t.Errorf("expected output to contain complexity metrics, got: %s", stdout)
+	}
+}
+
+func TestAnalyzeStats(t *testing.T) {
+	// Create temp directory with multiple files
+	dir := t.TempDir()
+
+	goCode := `package main
+func main() {}
+`
+	pyCode := `def main():
+    pass
+`
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte(goCode), 0644)
+	os.WriteFile(filepath.Join(dir, "script.py"), []byte(pyCode), 0644)
+
+	stdout, _, err := runCLI(t, "analyze", "stats", "--in", dir)
+	if err != nil {
+		t.Fatalf("analyze stats failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "go") || !strings.Contains(stdout, "py") {
+		t.Errorf("expected stats to show file types, got: %s", stdout)
+	}
+}
+
+func TestChunkFile(t *testing.T) {
+	// Create a file that will result in a single chunk
+	goCode := `package main
+
+func main() {
+	fmt.Println("Hello")
+}
+`
+	path := createTempFile(t, "test.go", goCode)
+
+	stdout, _, err := runCLI(t, "chunk", "file", path)
+	if err != nil {
+		t.Fatalf("chunk file failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "chunk") || !strings.Contains(stdout, "tokens") {
+		t.Errorf("expected chunk output, got: %s", stdout)
+	}
+}
+
+func TestChunkEstimate(t *testing.T) {
+	goCode := `package main
+
+func main() {
+	fmt.Println("Hello")
+}
+`
+	path := createTempFile(t, "test.go", goCode)
+
+	stdout, _, err := runCLI(t, "chunk", "estimate", path)
+	if err != nil {
+		t.Fatalf("chunk estimate failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "Context") || !strings.Contains(stdout, "tokens") {
+		t.Errorf("expected estimate output, got: %s", stdout)
+	}
+}
+
+func TestChunkFileJSON(t *testing.T) {
+	goCode := `package main
+
+func main() {
+	fmt.Println("Hello")
+}
+`
+	path := createTempFile(t, "test.go", goCode)
+
+	stdout, _, err := runCLI(t, "chunk", "file", path, "--json")
+	if err != nil {
+		t.Fatalf("chunk file --json failed: %v", err)
+	}
+
+	// Should be valid JSON
+	if !strings.Contains(stdout, "{") || !strings.Contains(stdout, "file_path") {
+		t.Errorf("expected JSON output, got: %s", stdout)
+	}
+}
+
+func TestStoreCommands(t *testing.T) {
+	// Test store set and get
+	key := "test-key-" + t.Name()
+	value := "test-value"
+
+	// Set a value
+	_, _, err := runCLI(t, "store", "set", key, value)
+	if err != nil {
+		t.Fatalf("store set failed: %v", err)
+	}
+
+	// Get the value
+	stdout, _, err := runCLI(t, "store", "get", key)
+	if err != nil {
+		t.Fatalf("store get failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, value) {
+		t.Errorf("expected to get '%s', got: %s", value, stdout)
+	}
+
+	// Delete the value
+	_, _, err = runCLI(t, "store", "delete", key)
+	if err != nil {
+		t.Fatalf("store delete failed: %v", err)
+	}
+
+	// Verify deletion
+	stdout, _, _ = runCLI(t, "store", "get", key)
+	if strings.Contains(stdout, value) {
+		t.Errorf("expected value to be deleted, but got: %s", stdout)
+	}
+}
+
+func TestStoreList(t *testing.T) {
+	// Set some test values
+	prefix := "list-test-"
+	runCLI(t, "store", "set", prefix+"key1", "value1")
+	runCLI(t, "store", "set", prefix+"key2", "value2")
+	defer func() {
+		runCLI(t, "store", "delete", prefix+"key1")
+		runCLI(t, "store", "delete", prefix+"key2")
+	}()
+
+	stdout, _, err := runCLI(t, "store", "list", prefix)
+	if err != nil {
+		t.Fatalf("store list failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, prefix+"key1") || !strings.Contains(stdout, prefix+"key2") {
+		t.Errorf("expected to list keys, got: %s", stdout)
+	}
+}
+
+func TestInvalidCommand(t *testing.T) {
+	_, stderr, err := runCLI(t, "invalid-command")
+	if err == nil {
+		t.Error("expected error for invalid command")
+	}
+
+	if !strings.Contains(stderr, "unknown") || !strings.Contains(stderr, "invalid-command") {
+		t.Errorf("expected error message about unknown command, got: %s", stderr)
+	}
+}
+
+func TestInvalidFile(t *testing.T) {
+	_, _, err := runCLI(t, "context", "signatures", "/nonexistent/path/file.go")
+	if err == nil {
+		t.Error("expected error for nonexistent file")
+	}
+}
+
+func TestUnsupportedFileType(t *testing.T) {
+	path := createTempFile(t, "test.txt", "Some text content")
+
+	_, _, err := runCLI(t, "context", "signatures", path)
+	if err == nil {
+		t.Error("expected error for unsupported file type")
+	}
+}
+
+func TestContextSignaturesTypeScript(t *testing.T) {
+	tsCode := `export function greet(name: string): string {
+    return "Hello, " + name;
+}
+
+const add = (a: number, b: number): number => a + b;
+
+class Calculator {
+    multiply(x: number, y: number): number {
+        return x * y;
+    }
+}
+`
+	path := createTempFile(t, "test.ts", tsCode)
+
+	stdout, _, err := runCLI(t, "context", "signatures", path, "--all")
+	if err != nil {
+		t.Fatalf("context signatures for TS failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "greet") {
+		t.Errorf("expected output to contain 'greet', got: %s", stdout)
+	}
+}
+
+func TestContextTypesTypeScript(t *testing.T) {
+	tsCode := `export interface User {
+    id: number;
+    name: string;
+}
+
+export type Status = "active" | "inactive";
+
+export class UserService {
+    getUser(id: number): User {
+        return { id, name: "Test" };
+    }
+}
+`
+	path := createTempFile(t, "test.ts", tsCode)
+
+	stdout, _, err := runCLI(t, "context", "types", path)
+	if err != nil {
+		t.Fatalf("context types for TS failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "User") {
+		t.Errorf("expected output to contain 'User', got: %s", stdout)
+	}
+}
