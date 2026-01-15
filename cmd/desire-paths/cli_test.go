@@ -530,3 +530,91 @@ export class UserService {
 		t.Errorf("expected output to contain 'User', got: %s", stdout)
 	}
 }
+
+func TestDiffShow(t *testing.T) {
+	// This test requires being in a git repo - we're already in one
+	stdout, _, err := runCLI(t, "diff", "show")
+	if err != nil {
+		// If there's no git repo or no changes, that's ok
+		t.Log("diff show returned error (possibly no git changes):", err)
+		return
+	}
+
+	// Should contain diff summary header
+	if !strings.Contains(stdout, "DIFF") && !strings.Contains(stdout, "No changes") {
+		t.Errorf("expected diff output, got: %s", stdout)
+	}
+}
+
+func TestDiffFiles(t *testing.T) {
+	// Create two files to diff
+	file1Content := `line1
+line2
+line3
+`
+	file2Content := `line1
+modified line2
+line3
+line4
+`
+	file1 := createTempFile(t, "file1.txt", file1Content)
+	file2 := createTempFile(t, "file2.txt", file2Content)
+
+	stdout, _, err := runCLI(t, "diff", "files", file1, file2)
+	if err != nil {
+		t.Fatalf("diff files failed: %v", err)
+	}
+
+	// Should show changes - look for DIFF header or file reference
+	if !strings.Contains(stdout, "DIFF") && !strings.Contains(stdout, "FILE") {
+		t.Errorf("expected diff output showing changes, got: %s", stdout)
+	}
+}
+
+func TestDiffFilesJSON(t *testing.T) {
+	file1Content := `line1
+`
+	file2Content := `line1
+line2
+`
+	file1 := createTempFile(t, "file1.txt", file1Content)
+	file2 := createTempFile(t, "file2.txt", file2Content)
+
+	stdout, _, err := runCLI(t, "diff", "files", file1, file2, "--json")
+	if err != nil {
+		t.Fatalf("diff files --json failed: %v", err)
+	}
+
+	// Should be valid JSON
+	if !strings.Contains(stdout, "{") || !strings.Contains(stdout, "total_added") {
+		t.Errorf("expected JSON output, got: %s", stdout)
+	}
+}
+
+func TestDiffImpact(t *testing.T) {
+	// Test the impact analysis command
+	stdout, _, err := runCLI(t, "diff", "impact")
+	if err != nil {
+		t.Log("diff impact returned error (possibly no git changes):", err)
+		return
+	}
+
+	// Should contain impact analysis
+	if !strings.Contains(stdout, "IMPACT") && !strings.Contains(stdout, "Risk") {
+		t.Errorf("expected impact analysis output, got: %s", stdout)
+	}
+}
+
+func TestDiffFunctions(t *testing.T) {
+	// Test the functions command
+	stdout, _, err := runCLI(t, "diff", "functions")
+	if err != nil {
+		t.Log("diff functions returned error (possibly no git changes):", err)
+		return
+	}
+
+	// Should contain some output about functions
+	if !strings.Contains(stdout, "function") && !strings.Contains(stdout, "No function") {
+		t.Errorf("expected functions output, got: %s", stdout)
+	}
+}
