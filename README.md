@@ -12,7 +12,8 @@ AI agents need specialized tools to understand code structure, track their work 
 - **Persistent memory** - Store key-value data across sessions with TTL support
 - **Dependency navigation** - Understand call graphs and import relationships
 - **Code analysis** - Find dead code, circular dependencies, and complexity hotspots
-- **Multi-language support** - Works with Go, TypeScript, and JavaScript codebases
+- **Token-aware chunking** - Split large files into context-window-friendly chunks
+- **Multi-language support** - Works with Go, TypeScript, JavaScript, and Python codebases
 
 ## Installation
 
@@ -99,7 +100,7 @@ desire-paths analyze stats --in ./
 
 ### `desire-paths context`
 
-Extract meaningful context from source code files and directories. Supports Go (.go) and TypeScript/JavaScript (.ts, .tsx, .js, .jsx) files.
+Extract meaningful context from source code files and directories. Supports Go (.go), TypeScript/JavaScript (.ts, .tsx, .js, .jsx), and Python (.py, .pyi) files.
 
 #### `context signatures <file|dir>`
 
@@ -114,6 +115,9 @@ desire-paths context signatures main.go --all
 
 # Works with TypeScript/JavaScript
 desire-paths context signatures ./src/ --all
+
+# Works with Python
+desire-paths context signatures ./scripts/ --all
 ```
 
 **Flags:**
@@ -129,6 +133,9 @@ desire-paths context types ./internal/models/
 
 # Show all types
 desire-paths context types schema.ts --all
+
+# Works with Python classes
+desire-paths context types models.py
 ```
 
 **Flags:**
@@ -174,6 +181,9 @@ desire-paths context imports ./cmd/server/
 
 # List imports for a TypeScript file
 desire-paths context imports api.ts
+
+# List imports for a Python file
+desire-paths context imports main.py
 
 # Specify module prefix for Go internal imports
 desire-paths context imports ./pkg/ --module github.com/myorg/myproject
@@ -525,6 +535,122 @@ dot -Tpng deps.dot -o deps.png
 - `--root <path>` - Root directory for graph (default: current directory)
 - `--format <dot|text>` - Output format (default: text)
 
+### `desire-paths chunk`
+
+Token-aware file chunking for AI context windows. Intelligently splits files at semantic boundaries (functions, classes, etc.) while respecting token limits.
+
+#### `chunk file <path>`
+
+Split a single file into token-limited chunks. The file is split at semantic boundaries when possible.
+
+```bash
+# Chunk a file with default settings (4000 tokens per chunk)
+desire-paths chunk file main.go
+
+# Chunk with smaller token limit
+desire-paths chunk file src/app.ts --max-tokens 2000
+
+# Output as JSON
+desire-paths chunk file handler.go --json
+```
+
+**Flags:**
+- `--max-tokens <N>` - Maximum tokens per chunk (default: 4000)
+- `--overlap <N>` - Overlap tokens between chunks (default: 200)
+- `--semantic` - Split at semantic boundaries (default: true)
+- `--context` - Include file path and line numbers (default: true)
+- `--json` - Output in JSON format
+
+**Example output:**
+
+```
+File: main.go
+Total: 450 lines, 1,856 tokens, 1 chunk(s)
+============================================================
+
+--- Chunk 1/1 (lines 1-450, 1856 tokens) ---
+# File: main.go (lines 1-450)
+package main
+
+func main() {
+    ...
+}
+```
+
+#### `chunk dir <path>`
+
+Split all matching files in a directory into token-limited chunks.
+
+```bash
+# Chunk all supported files in a directory
+desire-paths chunk dir ./src
+
+# Chunk only Go files
+desire-paths chunk dir ./pkg --ext ".go"
+
+# Chunk with custom settings
+desire-paths chunk dir . --max-tokens 2000 --json
+```
+
+**Flags:**
+- `--max-tokens <N>` - Maximum tokens per chunk (default: 4000)
+- `--overlap <N>` - Overlap tokens between chunks (default: 200)
+- `--ext <exts>` - File extensions to process (default: ".go,.ts,.tsx,.js,.jsx,.py")
+- `--semantic` - Split at semantic boundaries (default: true)
+- `--context` - Include file path and line numbers (default: true)
+- `--json` - Output in JSON format
+
+**Example output:**
+
+```
+Processed 12 files, 18 chunks total
+Total: 7,456 tokens, 1,892 lines
+Average: 1.5 chunks/file, 414 tokens/chunk
+
+cmd/main.go: 1 chunk(s), 456 tokens
+internal/parser/parser.go: 3 chunk(s), 1,234 tokens
+internal/tools/analyze.go: 2 chunk(s), 867 tokens
+```
+
+#### `chunk estimate <path>`
+
+Estimate how much of a context window files will consume. Useful for planning how to fit code into AI context windows.
+
+```bash
+# Estimate context usage for a directory
+desire-paths chunk estimate ./src
+
+# Estimate for a single file
+desire-paths chunk estimate main.go
+
+# Use custom context window size
+desire-paths chunk estimate ./pkg --context-size 100000
+
+# Output as JSON
+desire-paths chunk estimate ./src --json
+```
+
+**Flags:**
+- `--max-tokens <N>` - Maximum tokens per chunk (default: 4000)
+- `--context-size <N>` - Context window size for calculations (default: 128000)
+- `--ext <exts>` - File extensions to process (default: ".go,.ts,.tsx,.js,.jsx,.py")
+- `--json` - Output in JSON format
+
+**Example output:**
+
+```
+Context Window Usage Estimate
+========================================
+Files processed:     12
+Total lines:         1,892
+Total tokens:        7,456
+Context window:      128,000 tokens
+Usage:               5.8%
+Chunks needed:       1
+
+Content fits within context window with room to spare.
+```
+
 ### `desire-paths analyze`
 
 Analyze code for various issues and patterns. Provides tools to understand and improve codebase quality.
@@ -806,6 +932,22 @@ desire-paths context signatures ./pkg/api/handlers.go
 desire-paths context imports ./pkg/api/
 ```
 
+### 7. Fitting Large Files into Context Windows
+
+```bash
+# Check if a directory fits in context
+desire-paths chunk estimate ./src --context-size 128000
+
+# Chunk large files for processing
+desire-paths chunk file large_handler.go --max-tokens 4000
+
+# Process an entire directory with chunking
+desire-paths chunk dir ./pkg --ext ".go" --json > chunks.json
+
+# Estimate usage before processing
+desire-paths chunk estimate ./internal
+```
+
 ## Output Formats
 
 While most commands output human-readable text by default, you can configure the output format in your config file or process the output programmatically.
@@ -911,6 +1053,7 @@ desire-paths/
 │       ├── store.go        # Store commands
 │       ├── nav.go          # Navigation commands
 │       ├── analyze.go      # Analysis commands
+│       ├── chunk.go        # Chunking commands
 │       └── util.go         # Utility functions
 ├── internal/
 │   ├── config/             # Configuration management
@@ -921,7 +1064,8 @@ desire-paths/
 │   └── tools/              # Core functionality
 │       ├── context/        # Context extraction
 │       ├── nav/            # Navigation tools
-│       └── analyze/        # Analysis tools
+│       ├── analyze/        # Analysis tools
+│       └── chunk/          # Token-aware file chunking
 ├── go.mod
 └── README.md
 ```
