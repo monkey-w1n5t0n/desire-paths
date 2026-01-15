@@ -13,6 +13,7 @@ AI agents need specialized tools to understand code structure, track their work 
 - **Dependency navigation** - Understand call graphs and import relationships
 - **Code analysis** - Find dead code, circular dependencies, and complexity hotspots
 - **Token-aware chunking** - Split large files into context-window-friendly chunks
+- **Intelligent diff analysis** - Structured diffs with impact analysis for code changes
 - **Multi-language support** - Works with Go, TypeScript, JavaScript, and Python codebases
 
 ## Installation
@@ -651,6 +652,149 @@ Chunks needed:       1
 Content fits within context window with room to spare.
 ```
 
+### `desire-paths diff`
+
+Intelligent diff generation for code changes. Produces structured, semantic-aware diffs that help understand the impact of modifications.
+
+#### `diff show [path]`
+
+Show a structured diff of uncommitted changes in the repository.
+
+```bash
+# Show uncommitted changes
+desire-paths diff show
+
+# Show changes in specific directory
+desire-paths diff show ./pkg
+
+# Show staged changes only
+desire-paths diff show --staged
+
+# Output as JSON
+desire-paths diff show --json
+```
+
+**Flags:**
+- `--context <N>` - Number of context lines around changes (default: 3)
+- `--staged` - Show staged changes only
+- `--json` - Output in JSON format
+
+**Example output:**
+
+```
+DIFF SUMMARY
+============================================================
+1 modified file(s), +15/-5 lines
+
+FILE: pkg/auth/handler.go
+Language: go | Changes: +15/-5 lines
+------------------------------------------------------------
+  Context: func AuthService.Validate
+  Change #1 (modified) at line 45:
+    - return nil
+    + return fmt.Errorf("validation failed: %w", err)
+
+  Change #2 (added) at line 52:
+    + logger.Info("validation complete")
+```
+
+#### `diff commit <commit1> [commit2]`
+
+Show a structured diff between commits.
+
+```bash
+# Show changes from last commit
+desire-paths diff commit HEAD~1
+
+# Show changes between branches
+desire-paths diff commit main feature-branch
+
+# Output as JSON
+desire-paths diff commit abc123 def456 --json
+```
+
+**Flags:**
+- `--context <N>` - Number of context lines around changes (default: 3)
+- `--json` - Output in JSON format
+
+#### `diff files <file1> <file2>`
+
+Compare two files and generate a structured diff.
+
+```bash
+# Compare two files
+desire-paths diff files old.go new.go
+
+# Compare config files
+desire-paths diff files config.yaml.bak config.yaml
+```
+
+**Flags:**
+- `--context <N>` - Number of context lines around changes (default: 3)
+- `--json` - Output in JSON format
+
+#### `diff impact [path]`
+
+Analyze the impact of uncommitted changes, providing risk assessment and notes.
+
+```bash
+# Analyze impact of changes
+desire-paths diff impact
+
+# Analyze staged changes only
+desire-paths diff impact --staged
+
+# Output as JSON
+desire-paths diff impact --json
+```
+
+**Flags:**
+- `--staged` - Analyze staged changes only
+- `--json` - Output in JSON format
+
+**Example output:**
+
+```
+IMPACT ANALYSIS
+============================================================
+Risk Level: MEDIUM
+
+Affected Files:
+  - pkg/auth/handler.go
+  - internal/config/auth.go
+
+Affected Functions:
+  - func AuthService.Validate
+  - func loadConfig
+
+Notes:
+  ⚠ Changes to critical file: internal/config/auth.go
+```
+
+#### `diff functions [path]`
+
+List functions that have been modified in uncommitted changes.
+
+```bash
+# List modified functions
+desire-paths diff functions
+
+# Check specific directory
+desire-paths diff functions ./pkg
+```
+
+**Example output:**
+
+```
+Modified Functions:
+----------------------------------------
+  func AuthService.Validate
+  func processRequest
+  func loadConfig
+
+Total: 3 function(s)
+```
+
 ### `desire-paths analyze`
 
 Analyze code for various issues and patterns. Provides tools to understand and improve codebase quality.
@@ -1054,6 +1198,7 @@ desire-paths/
 │       ├── nav.go          # Navigation commands
 │       ├── analyze.go      # Analysis commands
 │       ├── chunk.go        # Chunking commands
+│       ├── diff.go         # Diff commands
 │       └── util.go         # Utility functions
 ├── internal/
 │   ├── config/             # Configuration management
@@ -1065,7 +1210,8 @@ desire-paths/
 │       ├── context/        # Context extraction
 │       ├── nav/            # Navigation tools
 │       ├── analyze/        # Analysis tools
-│       └── chunk/          # Token-aware file chunking
+│       ├── chunk/          # Token-aware file chunking
+│       └── diff/           # Intelligent diff generation
 ├── go.mod
 └── README.md
 ```
