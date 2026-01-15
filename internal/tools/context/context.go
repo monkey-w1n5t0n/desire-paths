@@ -21,6 +21,8 @@ const (
 	FileTypeJavaScript FileType = "js"
 	FileTypeTSX        FileType = "tsx"
 	FileTypeJSX        FileType = "jsx"
+	FileTypePython     FileType = "py"
+	FileTypePythonStub FileType = "pyi"
 	FileTypeUnknown    FileType = "unknown"
 )
 
@@ -121,6 +123,10 @@ func GetFileType(path string) FileType {
 		return FileTypeJavaScript
 	case ".jsx":
 		return FileTypeJSX
+	case ".py":
+		return FileTypePython
+	case ".pyi":
+		return FileTypePythonStub
 	default:
 		return FileTypeUnknown
 	}
@@ -140,6 +146,8 @@ func ExtractSignatures(filePath string, includeAll bool) ([]Signature, error) {
 		return extractGoSignatures(filePath, includeAll)
 	case FileTypeTypeScript, FileTypeTSX, FileTypeJavaScript, FileTypeJSX:
 		return extractTSSignatures(filePath, includeAll)
+	case FileTypePython, FileTypePythonStub:
+		return extractPythonSignatures(filePath, includeAll)
 	default:
 		return nil, fmt.Errorf("unsupported file type: %s", filepath.Ext(filePath))
 	}
@@ -367,6 +375,8 @@ func ExtractTypes(filePath string, includeAll bool) ([]TypeDef, error) {
 		return extractGoTypes(filePath, includeAll)
 	case FileTypeTypeScript, FileTypeTSX, FileTypeJavaScript, FileTypeJSX:
 		return extractTSTypes(filePath, includeAll)
+	case FileTypePython, FileTypePythonStub:
+		return extractPythonTypes(filePath, includeAll)
 	default:
 		return nil, fmt.Errorf("unsupported file type: %s", filepath.Ext(filePath))
 	}
@@ -650,6 +660,8 @@ func ExtractImports(filePath string, modulePrefix string) ([]ImportInfo, error) 
 		return extractGoImports(filePath, modulePrefix)
 	case FileTypeTypeScript, FileTypeTSX, FileTypeJavaScript, FileTypeJSX:
 		return extractTSImports(filePath)
+	case FileTypePython, FileTypePythonStub:
+		return extractPythonImports(filePath)
 	default:
 		return nil, fmt.Errorf("unsupported file type: %s", filepath.Ext(filePath))
 	}
@@ -1065,4 +1077,272 @@ func GroupImportsByType(imports []ImportInfo) (internal, external []ImportInfo) 
 		}
 	}
 	return
+}
+
+// Python regex patterns
+var (
+	// def function_name(params) -> return_type:
+	// async def function_name(params) -> return_type:
+	pythonFuncPattern = regexp.MustCompile(`^(\s*)(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)(?:\s*->\s*([^:]+))?:`)
+	// class ClassName(BaseClass):
+	pythonClassPattern = regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*\([^)]*\))?\s*:`)
+	// import module
+	pythonImportPattern = regexp.MustCompile(`^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_.]*)*)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?`)
+	// from module import name
+	pythonFromImportPattern = regexp.MustCompile(`^\s*from\s+([A-Za-z_][A-Za-z0-9_.]*)\s+import\s+(.+)`)
+)
+
+func extractPythonSignatures(filePath string, includeAll bool) ([]Signature, error) {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	var signatures []Signature
+	scanner := bufio.NewScanner(file)
+	lineNum := 0
+
+	for scanner.Scan() {
+		lineNum++
+		line := scanner.Text()
+
+		if matches := pythonFuncPattern.FindStringSubmatch(line); matches != nil {
+			indent := matches[1]
+			name := matches[2]
+			params := strings.TrimSpace(matches[3])
+			returnType := strings.TrimSpace(matches[4])
+
+			// Determine if it's a method (indented inside a class)
+			isMethod := len(indent) > 0
+
+			// Python convention: names starting with _ are private
+			exported := !strings.HasPrefix(name, "_")
+
+			if includeAll || (exported && !isMethod) {
+				signatures = append(signatures, Signature{
+					Name:       name,
+					Params:     params,
+					ReturnType: returnType,
+					Exported:   exported && !isMethod,
+					Line:       lineNum,
+					FilePath:   filePath,
+				})
+			}
+		}
+	}
+
+	return signatures, scanner.Err()
+}
+
+func extractPythonTypes(filePath string, includeAll bool) ([]TypeDef, error) {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	var types []TypeDef
+	scanner := bufio.NewScanner(file)
+	lineNum := 0
+	var currentClass *TypeDef
+	currentIndent := 0
+
+	for scanner.Scan() {
+		lineNum++
+		line := scanner.Text()
+		trimmed := strings.TrimSpace(line)
+
+		// Check for class definition at module level
+		if matches := pythonClassPattern.FindStringSubmatch(line); matches != nil {
+			// Save previous class if any
+			if currentClass != nil {
+				types = append(types, *currentClass)
+			}
+
+			name := matches[1]
+			exported := !strings.HasPrefix(name, "_")
+
+			if includeAll || exported {
+				currentClass = &TypeDef{
+					Name:     name,
+					Kind:     "class",
+					Exported: exported,
+					Line:     lineNum,
+					FilePath: filePath,
+				}
+				currentIndent = len(line) - len(strings.TrimLeft(line, " \t"))
+			} else {
+				currentClass = nil
+			}
+			continue
+		}
+
+		// Track class fields (instance variables in __init__ or class attributes)
+		if currentClass != nil {
+			lineIndent := len(line) - len(strings.TrimLeft(line, " \t"))
+
+			// If we're back at the same or lower indentation, the class is done
+			if lineIndent <= currentIndent && trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+				types = append(types, *currentClass)
+				currentClass = nil
+				continue
+			}
+
+			// Look for self.field = in __init__ or class-level attributes
+			selfFieldPattern := regexp.MustCompile(`^\s*self\.([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*([^=]+))?\s*=`)
+			classAttrPattern := regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^=]+)(?:\s*=)?`)
+
+			if matches := selfFieldPattern.FindStringSubmatch(line); matches != nil {
+				fieldName := matches[1]
+				fieldType := strings.TrimSpace(matches[2])
+				currentClass.Fields = append(currentClass.Fields, FieldDef{
+					Name: fieldName,
+					Type: fieldType,
+				})
+			} else if matches := classAttrPattern.FindStringSubmatch(line); matches != nil {
+				fieldName := matches[1]
+				fieldType := strings.TrimSpace(matches[2])
+				// Skip methods
+				if !strings.HasPrefix(trimmed, "def ") && !strings.HasPrefix(trimmed, "async def ") {
+					currentClass.Fields = append(currentClass.Fields, FieldDef{
+						Name: fieldName,
+						Type: fieldType,
+					})
+				}
+			}
+		}
+	}
+
+	// Save last class
+	if currentClass != nil {
+		types = append(types, *currentClass)
+	}
+
+	return types, scanner.Err()
+}
+
+func extractPythonImports(filePath string) ([]ImportInfo, error) {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	var imports []ImportInfo
+	scanner := bufio.NewScanner(file)
+	lineNum := 0
+
+	for scanner.Scan() {
+		lineNum++
+		line := scanner.Text()
+
+		// Check import statement
+		if matches := pythonImportPattern.FindStringSubmatch(line); matches != nil {
+			modules := strings.Split(matches[1], ",")
+			alias := strings.TrimSpace(matches[2])
+
+			for _, module := range modules {
+				module = strings.TrimSpace(module)
+				internal := isPythonInternalImport(module)
+
+				imports = append(imports, ImportInfo{
+					Path:     module,
+					Alias:    alias,
+					Internal: internal,
+					Line:     lineNum,
+					FilePath: filePath,
+				})
+			}
+			continue
+		}
+
+		// Check from ... import statement
+		if matches := pythonFromImportPattern.FindStringSubmatch(line); matches != nil {
+			module := matches[1]
+			importList := matches[2]
+			internal := isPythonInternalImport(module)
+
+			// Handle multiple imports from same module
+			importParts := splitPythonImportList(importList)
+			for _, part := range importParts {
+				part = strings.TrimSpace(part)
+				if part == "" {
+					continue
+				}
+
+				alias := ""
+				name := part
+
+				// Handle "name as alias" syntax
+				if strings.Contains(part, " as ") {
+					parts := strings.SplitN(part, " as ", 2)
+					name = strings.TrimSpace(parts[0])
+					alias = strings.TrimSpace(parts[1])
+				}
+
+				imports = append(imports, ImportInfo{
+					Path:     module + "." + name,
+					Alias:    alias,
+					Internal: internal,
+					Line:     lineNum,
+					FilePath: filePath,
+				})
+			}
+		}
+	}
+
+	return imports, scanner.Err()
+}
+
+func isPythonInternalImport(path string) bool {
+	// Relative imports start with .
+	if strings.HasPrefix(path, ".") {
+		return true
+	}
+	// Standard library modules don't have dots
+	if !strings.Contains(path, ".") {
+		return false
+	}
+	return false
+}
+
+// splitPythonImportList handles Python's import list syntax including parentheses
+func splitPythonImportList(importList string) []string {
+	var result []string
+	depth := 0
+	current := ""
+
+	// Remove surrounding parentheses if present
+	importList = strings.TrimSpace(importList)
+	if strings.HasPrefix(importList, "(") {
+		importList = strings.TrimPrefix(importList, "(")
+		importList = strings.TrimSuffix(strings.TrimSpace(importList), ")")
+	}
+
+	for _, ch := range importList {
+		switch ch {
+		case '(':
+			depth++
+			current += string(ch)
+		case ')':
+			depth--
+			current += string(ch)
+		case ',':
+			if depth == 0 {
+				result = append(result, strings.TrimSpace(current))
+				current = ""
+			} else {
+				current += string(ch)
+			}
+		default:
+			current += string(ch)
+		}
+	}
+
+	if strings.TrimSpace(current) != "" {
+		result = append(result, strings.TrimSpace(current))
+	}
+
+	return result
 }

@@ -17,6 +17,7 @@ const (
 	LanguageGo         Language = "go"
 	LanguageTypeScript Language = "typescript"
 	LanguageJavaScript Language = "javascript"
+	LanguagePython     Language = "python"
 	LanguageUnknown    Language = "unknown"
 )
 
@@ -43,6 +44,8 @@ func DetectLanguage(filePath string) Language {
 		return LanguageTypeScript
 	case ".js", ".jsx":
 		return LanguageJavaScript
+	case ".py", ".pyi":
+		return LanguagePython
 	default:
 		return LanguageUnknown
 	}
@@ -66,6 +69,8 @@ func FindCalls(filePath, functionName string) ([]string, error) {
 		functionBody = extractGoFunctionBody(string(content), functionName)
 	case LanguageTypeScript, LanguageJavaScript:
 		functionBody = extractTSFunctionBody(string(content), functionName)
+	case LanguagePython:
+		functionBody = extractPythonFunctionBody(string(content), functionName)
 	}
 
 	if functionBody == "" {
@@ -130,6 +135,8 @@ func GetDependencies(filePath string) ([]Dependency, error) {
 		deps = extractGoDependencies(string(content))
 	case LanguageTypeScript, LanguageJavaScript:
 		deps = extractTSDependencies(string(content), filePath)
+	case LanguagePython:
+		deps = extractPythonDependencies(string(content))
 	}
 
 	return deps, nil
@@ -280,6 +287,12 @@ func extractFunctionCalls(body string, lang Language) []string {
 			regexp.MustCompile(`\b([a-zA-Z_$][a-zA-Z0-9_$]*)\s*\(`),
 			regexp.MustCompile(`\.([a-zA-Z_$][a-zA-Z0-9_$]*)\s*\(`),
 		}
+	case LanguagePython:
+		// Match Python function calls: function_name(...) or object.method(...)
+		patterns = []*regexp.Regexp{
+			regexp.MustCompile(`\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\(`),
+			regexp.MustCompile(`\.([a-zA-Z_][a-zA-Z0-9_]*)\s*\(`),
+		}
 	}
 
 	for _, pattern := range patterns {
@@ -333,6 +346,8 @@ func findCallersInFile(filePath, functionName string, lang Language) ([]CallSite
 		pattern = regexp.MustCompile(fmt.Sprintf(`(?:^|[^\w])(%s)\s*\(`, regexp.QuoteMeta(functionName)))
 	case LanguageTypeScript, LanguageJavaScript:
 		pattern = regexp.MustCompile(fmt.Sprintf(`(?:^|[^\w$])(%s)\s*\(`, regexp.QuoteMeta(functionName)))
+	case LanguagePython:
+		pattern = regexp.MustCompile(fmt.Sprintf(`(?:^|[^\w])(%s)\s*\(`, regexp.QuoteMeta(functionName)))
 	}
 
 	scanner := bufio.NewScanner(file)
@@ -506,6 +521,39 @@ func findImportsInFile(filePath, targetFile, targetImportPath string, lang Langu
 			}
 		}
 
+	case LanguagePython:
+		// For Python, check relative imports and module paths
+		deps := extractPythonDependencies(string(content))
+		targetAbs, _ := filepath.Abs(targetFile)
+		fileDir := filepath.Dir(filePath)
+
+		for _, dep := range deps {
+			if !dep.IsExternal {
+				importPath := dep.Path
+				var resolvedPath string
+
+				if strings.HasPrefix(importPath, ".") {
+					// Relative import
+					resolvedPath = filepath.Join(fileDir, strings.ReplaceAll(importPath, ".", string(filepath.Separator)))
+				} else {
+					continue
+				}
+
+				// Try various extensions
+				possiblePaths := []string{
+					resolvedPath + ".py",
+					filepath.Join(resolvedPath, "__init__.py"),
+				}
+
+				for _, p := range possiblePaths {
+					absPath, _ := filepath.Abs(p)
+					if absPath == targetAbs {
+						return true, nil
+					}
+				}
+			}
+		}
+
 	case LanguageTypeScript, LanguageJavaScript:
 		// For TS/JS, resolve relative imports
 		deps := extractTSDependencies(string(content), filePath)
@@ -657,4 +705,116 @@ func generateTextFormat(graph map[string][]string, rootPath string) string {
 	}
 
 	return sb.String()
+}
+
+// extractPythonFunctionBody extracts the body of a Python function using indentation
+func extractPythonFunctionBody(content, functionName string) string {
+	lines := strings.Split(content, "\n")
+
+	// Pattern to match function definition
+	pattern := regexp.MustCompile(fmt.Sprintf(`^(\s*)(?:async\s+)?def\s+%s\s*\([^)]*\)(?:\s*->[^:]+)?:`, regexp.QuoteMeta(functionName)))
+
+	var bodyLines []string
+	var baseIndent int
+	inFunction := false
+
+	for i, line := range lines {
+		if !inFunction {
+			if matches := pattern.FindStringSubmatch(line); matches != nil {
+				inFunction = true
+				baseIndent = len(matches[1])
+				bodyLines = append(bodyLines, line)
+				continue
+			}
+		} else {
+			// Check if we're still in the function (indentation > baseIndent or empty line)
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" {
+				bodyLines = append(bodyLines, line)
+				continue
+			}
+
+			// Count leading whitespace
+			currentIndent := len(line) - len(strings.TrimLeft(line, " \t"))
+
+			// If we hit a line with same or less indentation that isn't empty, we're done
+			if currentIndent <= baseIndent && i > 0 {
+				break
+			}
+
+			bodyLines = append(bodyLines, line)
+		}
+	}
+
+	if len(bodyLines) == 0 {
+		return ""
+	}
+
+	return strings.Join(bodyLines, "\n")
+}
+
+// extractPythonDependencies extracts import paths from Python source
+func extractPythonDependencies(content string) []Dependency {
+	var deps []Dependency
+
+	// Match import statements
+	importRe := regexp.MustCompile(`^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_.]*)*)`)
+	fromImportRe := regexp.MustCompile(`^\s*from\s+([A-Za-z_.][A-Za-z0-9_.]*)\s+import`)
+
+	lines := strings.Split(content, "\n")
+	for _, line := range lines {
+		// Check import statement
+		if matches := importRe.FindStringSubmatch(line); matches != nil {
+			modules := strings.Split(matches[1], ",")
+			for _, module := range modules {
+				module = strings.TrimSpace(module)
+				deps = append(deps, Dependency{
+					Path:       module,
+					IsExternal: isExternalPythonPackage(module),
+				})
+			}
+			continue
+		}
+
+		// Check from ... import statement
+		if matches := fromImportRe.FindStringSubmatch(line); matches != nil {
+			module := matches[1]
+			deps = append(deps, Dependency{
+				Path:       module,
+				IsExternal: isExternalPythonPackage(module),
+			})
+		}
+	}
+
+	return deps
+}
+
+// isExternalPythonPackage checks if a Python import path is external
+func isExternalPythonPackage(importPath string) bool {
+	// Relative imports start with .
+	if strings.HasPrefix(importPath, ".") {
+		return false
+	}
+	// Standard library modules (common ones)
+	stdlibModules := map[string]bool{
+		"os": true, "sys": true, "re": true, "json": true, "datetime": true,
+		"time": true, "math": true, "random": true, "collections": true,
+		"itertools": true, "functools": true, "typing": true, "pathlib": true,
+		"io": true, "abc": true, "copy": true, "pickle": true, "sqlite3": true,
+		"urllib": true, "http": true, "email": true, "html": true, "xml": true,
+		"logging": true, "threading": true, "multiprocessing": true, "asyncio": true,
+		"subprocess": true, "argparse": true, "configparser": true, "unittest": true,
+		"dataclasses": true, "enum": true, "contextlib": true, "warnings": true,
+	}
+
+	// Get base module name
+	parts := strings.Split(importPath, ".")
+	if len(parts) > 0 {
+		if stdlibModules[parts[0]] {
+			return true
+		}
+	}
+
+	// Assume packages without dots that aren't stdlib are local
+	return strings.Contains(importPath, ".")
 }

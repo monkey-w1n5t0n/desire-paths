@@ -765,3 +765,272 @@ func TestFunctionParameters(t *testing.T) {
 		})
 	}
 }
+
+func TestDetectLanguage_Python(t *testing.T) {
+	tests := []struct {
+		filename string
+		expected Language
+	}{
+		{"main.py", LanguagePython},
+		{"types.pyi", LanguagePython},
+		{"test_module.py", LanguagePython},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.filename, func(t *testing.T) {
+			result := DetectLanguage(tt.filename)
+			if result != tt.expected {
+				t.Errorf("Expected %v for %s, got %v", tt.expected, tt.filename, result)
+			}
+		})
+	}
+}
+
+func TestPythonParser_ExtractFunctions(t *testing.T) {
+	tests := []struct {
+		name     string
+		content  string
+		expected []string
+	}{
+		{
+			name: "simple function",
+			content: `def hello():
+    pass`,
+			expected: []string{"hello"},
+		},
+		{
+			name: "function with params",
+			content: `def greet(name: str, age: int) -> str:
+    return f"Hello {name}"`,
+			expected: []string{"greet"},
+		},
+		{
+			name: "async function",
+			content: `async def fetch_data(url: str) -> dict:
+    async with aiohttp.get(url) as resp:
+        return await resp.json()`,
+			expected: []string{"fetch_data"},
+		},
+		{
+			name: "private function",
+			content: `def _private_helper():
+    pass
+
+def public_func():
+    pass`,
+			expected: []string{"_private_helper", "public_func"},
+		},
+	}
+
+	parser := &PythonParser{}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := parser.ExtractFunctions(tt.content)
+			if err != nil {
+				t.Fatalf("Unexpected error: %v", err)
+			}
+
+			funcNames := make([]string, len(result))
+			for i, f := range result {
+				funcNames[i] = f.Name
+			}
+
+			if !reflect.DeepEqual(funcNames, tt.expected) {
+				t.Errorf("Expected functions %v, got %v", tt.expected, funcNames)
+			}
+		})
+	}
+}
+
+func TestPythonParser_ExtractClasses(t *testing.T) {
+	tests := []struct {
+		name     string
+		content  string
+		expected []string
+	}{
+		{
+			name: "simple class",
+			content: `class MyClass:
+    pass`,
+			expected: []string{"MyClass"},
+		},
+		{
+			name: "class with inheritance",
+			content: `class Child(Parent):
+    def __init__(self):
+        super().__init__()`,
+			expected: []string{"Child"},
+		},
+		{
+			name: "dataclass",
+			content: `@dataclass
+class Point:
+    x: int
+    y: int`,
+			expected: []string{"Point"},
+		},
+	}
+
+	parser := &PythonParser{}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := parser.ExtractClasses(tt.content)
+			if err != nil {
+				t.Fatalf("Unexpected error: %v", err)
+			}
+
+			classNames := make([]string, len(result))
+			for i, c := range result {
+				classNames[i] = c.Name
+			}
+
+			if !reflect.DeepEqual(classNames, tt.expected) {
+				t.Errorf("Expected classes %v, got %v", tt.expected, classNames)
+			}
+		})
+	}
+}
+
+func TestPythonParser_ExtractImports(t *testing.T) {
+	tests := []struct {
+		name     string
+		content  string
+		expected []string
+	}{
+		{
+			name:     "simple import",
+			content:  `import os`,
+			expected: []string{"os"},
+		},
+		{
+			name:     "from import",
+			content:  `from typing import List, Dict`,
+			expected: []string{"typing.List", "typing.Dict"},
+		},
+		{
+			name:     "import with alias",
+			content:  `import numpy as np`,
+			expected: []string{"numpy"},
+		},
+		{
+			name: "multiple imports",
+			content: `import os
+import sys
+from pathlib import Path`,
+			expected: []string{"os", "sys", "pathlib.Path"},
+		},
+	}
+
+	parser := &PythonParser{}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := parser.ExtractImports(tt.content)
+			if err != nil {
+				t.Fatalf("Unexpected error: %v", err)
+			}
+
+			importPaths := make([]string, len(result))
+			for i, imp := range result {
+				importPaths[i] = imp.Path
+			}
+
+			if !reflect.DeepEqual(importPaths, tt.expected) {
+				t.Errorf("Expected imports %v, got %v", tt.expected, importPaths)
+			}
+		})
+	}
+}
+
+func TestPythonParser_ExtractExports(t *testing.T) {
+	tests := []struct {
+		name     string
+		content  string
+		expected []string
+	}{
+		{
+			name: "__all__ definition",
+			content: `__all__ = ['func1', 'func2', 'MyClass']
+
+def func1():
+    pass
+
+def func2():
+    pass
+
+class MyClass:
+    pass`,
+			expected: []string{"func1", "func2", "MyClass", "func1", "func2", "MyClass"},
+		},
+		{
+			name: "public definitions",
+			content: `def public_func():
+    pass
+
+class PublicClass:
+    pass`,
+			expected: []string{"public_func", "PublicClass"},
+		},
+	}
+
+	parser := &PythonParser{}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := parser.ExtractExports(tt.content)
+			if err != nil {
+				t.Fatalf("Unexpected error: %v", err)
+			}
+
+			exportNames := make([]string, len(result))
+			for i, exp := range result {
+				exportNames[i] = exp.Name
+			}
+
+			if !reflect.DeepEqual(exportNames, tt.expected) {
+				t.Errorf("Expected exports %v, got %v", tt.expected, exportNames)
+			}
+		})
+	}
+}
+
+func TestPythonParser_ParseFile(t *testing.T) {
+	parser := &PythonParser{}
+
+	content := `import os
+from typing import List
+
+class MyClass:
+    def __init__(self, value: int):
+        self.value = value
+
+    def get_value(self) -> int:
+        return self.value
+
+def main() -> None:
+    obj = MyClass(42)
+    print(obj.get_value())`
+
+	result, err := parser.ParseFile(content)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+
+	if result.Language != LanguagePython {
+		t.Errorf("Expected language Python, got %v", result.Language)
+	}
+
+	if len(result.Functions) < 3 {
+		t.Errorf("Expected at least 3 functions, got %d", len(result.Functions))
+	}
+
+	if len(result.Classes) != 1 {
+		t.Errorf("Expected 1 class, got %d", len(result.Classes))
+	}
+
+	if len(result.Imports) < 2 {
+		t.Errorf("Expected at least 2 imports, got %d", len(result.Imports))
+	}
+}

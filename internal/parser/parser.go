@@ -13,6 +13,7 @@ const (
 	LanguageGo         Language = "go"
 	LanguageJavaScript Language = "javascript"
 	LanguageTypeScript Language = "typescript"
+	LanguagePython     Language = "python"
 	LanguageUnknown    Language = "unknown"
 )
 
@@ -29,6 +30,10 @@ func DetectLanguage(filename string) Language {
 		return LanguageTypeScript
 	case strings.HasSuffix(filename, ".tsx"):
 		return LanguageTypeScript
+	case strings.HasSuffix(filename, ".py"):
+		return LanguagePython
+	case strings.HasSuffix(filename, ".pyi"):
+		return LanguagePython
 	default:
 		return LanguageUnknown
 	}
@@ -111,6 +116,8 @@ func GetParser(lang Language) (Parser, error) {
 		return &GoParser{}, nil
 	case LanguageJavaScript, LanguageTypeScript:
 		return &JSParser{lang: lang}, nil
+	case LanguagePython:
+		return &PythonParser{}, nil
 	default:
 		return nil, fmt.Errorf("unsupported language: %s", lang)
 	}
@@ -595,6 +602,357 @@ func (p *JSParser) ExtractExports(content string) ([]Export, error) {
 					})
 				}
 			}
+		}
+	}
+
+	return exports, nil
+}
+
+// PythonParser implements Parser for Python language.
+type PythonParser struct{}
+
+func (p *PythonParser) Language() Language {
+	return LanguagePython
+}
+
+func (p *PythonParser) ParseFile(content string) (*ParsedFile, error) {
+	functions, err := p.ExtractFunctions(content)
+	if err != nil {
+		return nil, err
+	}
+
+	classes, err := p.ExtractClasses(content)
+	if err != nil {
+		return nil, err
+	}
+
+	imports, err := p.ExtractImports(content)
+	if err != nil {
+		return nil, err
+	}
+
+	exports, err := p.ExtractExports(content)
+	if err != nil {
+		return nil, err
+	}
+
+	return &ParsedFile{
+		Language:  LanguagePython,
+		Functions: functions,
+		Classes:   classes,
+		Imports:   imports,
+		Exports:   exports,
+	}, nil
+}
+
+func (p *PythonParser) ExtractFunctions(content string) ([]Function, error) {
+	var functions []Function
+	lines := strings.Split(content, "\n")
+
+	// Python function patterns
+	// def function_name(params) -> return_type:
+	// async def function_name(params) -> return_type:
+	funcRegex := regexp.MustCompile(`^(\s*)(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)(?:\s*->\s*([^:]+))?:`)
+
+	var lastDocstring string
+	var lastComment string
+	inDocstring := false
+	docstringDelim := ""
+
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+
+		// Track docstrings
+		if inDocstring {
+			if strings.Contains(line, docstringDelim) {
+				inDocstring = false
+			}
+			continue
+		}
+
+		// Start of docstring
+		if strings.HasPrefix(trimmed, `"""`) || strings.HasPrefix(trimmed, `'''`) {
+			docstringDelim = trimmed[:3]
+			if strings.Count(trimmed, docstringDelim) >= 2 {
+				// Single-line docstring
+				lastDocstring = strings.Trim(trimmed, `"'`)
+			} else {
+				inDocstring = true
+				lastDocstring = trimmed[3:]
+			}
+			continue
+		}
+
+		// Track comments
+		if strings.HasPrefix(trimmed, "#") {
+			if lastComment != "" {
+				lastComment += "\n"
+			}
+			lastComment += trimmed
+			continue
+		}
+
+		matches := funcRegex.FindStringSubmatch(line)
+		if matches != nil {
+			indent := matches[1]
+			funcName := matches[2]
+			params := strings.TrimSpace(matches[3])
+			returnType := strings.TrimSpace(matches[4])
+
+			// Determine if it's a method (indented inside a class)
+			isMethod := len(indent) > 0
+
+			// Python doesn't have explicit exports - everything is accessible
+			// Convention: names starting with _ are "private"
+			isExported := !strings.HasPrefix(funcName, "_")
+
+			paramList := []string{}
+			if params != "" {
+				// Split params, handling default values with = and type hints with :
+				paramParts := splitPythonParams(params)
+				for _, part := range paramParts {
+					part = strings.TrimSpace(part)
+					if part != "" {
+						paramList = append(paramList, part)
+					}
+				}
+			}
+
+			docComment := lastComment
+			if docComment == "" {
+				docComment = lastDocstring
+			}
+
+			functions = append(functions, Function{
+				Name:       funcName,
+				Parameters: paramList,
+				ReturnType: returnType,
+				Line:       i + 1,
+				IsExported: isExported && !isMethod,
+				DocComment: docComment,
+			})
+
+			lastComment = ""
+			lastDocstring = ""
+		} else if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+			lastComment = ""
+		}
+	}
+
+	return functions, nil
+}
+
+// splitPythonParams handles Python's complex parameter syntax including defaults and type hints
+func splitPythonParams(params string) []string {
+	var result []string
+	depth := 0
+	current := ""
+
+	for _, ch := range params {
+		switch ch {
+		case '(', '[', '{':
+			depth++
+			current += string(ch)
+		case ')', ']', '}':
+			depth--
+			current += string(ch)
+		case ',':
+			if depth == 0 {
+				result = append(result, strings.TrimSpace(current))
+				current = ""
+			} else {
+				current += string(ch)
+			}
+		default:
+			current += string(ch)
+		}
+	}
+
+	if strings.TrimSpace(current) != "" {
+		result = append(result, strings.TrimSpace(current))
+	}
+
+	return result
+}
+
+func (p *PythonParser) ExtractClasses(content string) ([]Class, error) {
+	var classes []Class
+	lines := strings.Split(content, "\n")
+
+	// class ClassName(BaseClass):
+	classRegex := regexp.MustCompile(`^class\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*\([^)]*\))?\s*:`)
+
+	var lastDocstring string
+	var lastComment string
+	inDocstring := false
+	docstringDelim := ""
+
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+
+		// Track docstrings
+		if inDocstring {
+			if strings.Contains(line, docstringDelim) {
+				inDocstring = false
+			}
+			continue
+		}
+
+		// Start of docstring
+		if strings.HasPrefix(trimmed, `"""`) || strings.HasPrefix(trimmed, `'''`) {
+			docstringDelim = trimmed[:3]
+			if strings.Count(trimmed, docstringDelim) >= 2 {
+				lastDocstring = strings.Trim(trimmed, `"'`)
+			} else {
+				inDocstring = true
+				lastDocstring = trimmed[3:]
+			}
+			continue
+		}
+
+		// Track comments
+		if strings.HasPrefix(trimmed, "#") {
+			if lastComment != "" {
+				lastComment += "\n"
+			}
+			lastComment += trimmed
+			continue
+		}
+
+		matches := classRegex.FindStringSubmatch(line)
+		if matches != nil {
+			className := matches[1]
+
+			// Convention: names starting with _ are "private"
+			isExported := !strings.HasPrefix(className, "_")
+
+			docComment := lastComment
+			if docComment == "" {
+				docComment = lastDocstring
+			}
+
+			classes = append(classes, Class{
+				Name:       className,
+				Type:       "class",
+				Line:       i + 1,
+				IsExported: isExported,
+				DocComment: docComment,
+			})
+
+			lastComment = ""
+			lastDocstring = ""
+		} else if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+			lastComment = ""
+		}
+	}
+
+	return classes, nil
+}
+
+func (p *PythonParser) ExtractImports(content string) ([]Import, error) {
+	var imports []Import
+	lines := strings.Split(content, "\n")
+
+	// import module
+	// import module as alias
+	// from module import name
+	// from module import name as alias
+	importRegex := regexp.MustCompile(`^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_.]*)*)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?`)
+	fromImportRegex := regexp.MustCompile(`^\s*from\s+([A-Za-z_][A-Za-z0-9_.]*)\s+import\s+(.+)`)
+
+	for i, line := range lines {
+		// Check import statement
+		if matches := importRegex.FindStringSubmatch(line); matches != nil {
+			moduleParts := strings.Split(matches[1], ",")
+			alias := strings.TrimSpace(matches[2])
+
+			for _, modulePart := range moduleParts {
+				module := strings.TrimSpace(modulePart)
+				imports = append(imports, Import{
+					Path:  module,
+					Alias: alias,
+					Line:  i + 1,
+				})
+			}
+			continue
+		}
+
+		// Check from ... import statement
+		if matches := fromImportRegex.FindStringSubmatch(line); matches != nil {
+			module := matches[1]
+			importList := matches[2]
+
+			// Handle multiple imports from same module
+			importParts := splitPythonParams(importList)
+			for _, part := range importParts {
+				part = strings.TrimSpace(part)
+				// Handle "name as alias" syntax
+				if strings.Contains(part, " as ") {
+					parts := strings.SplitN(part, " as ", 2)
+					imports = append(imports, Import{
+						Path:  module + "." + strings.TrimSpace(parts[0]),
+						Alias: strings.TrimSpace(parts[1]),
+						Line:  i + 1,
+					})
+				} else if part != "" {
+					imports = append(imports, Import{
+						Path: module + "." + part,
+						Line: i + 1,
+					})
+				}
+			}
+		}
+	}
+
+	return imports, nil
+}
+
+func (p *PythonParser) ExtractExports(content string) ([]Export, error) {
+	var exports []Export
+	lines := strings.Split(content, "\n")
+
+	// In Python, exports are determined by __all__ or by convention (no leading _)
+	// __all__ = ['name1', 'name2']
+	allRegex := regexp.MustCompile(`^\s*__all__\s*=\s*\[([^\]]+)\]`)
+
+	// Also capture top-level function and class definitions as exports
+	funcRegex := regexp.MustCompile(`^def\s+([A-Za-z][A-Za-z0-9_]*)\s*\(`)
+	classRegex := regexp.MustCompile(`^class\s+([A-Za-z][A-Za-z0-9_]*)`)
+
+	for i, line := range lines {
+		// Check for __all__ definition
+		if matches := allRegex.FindStringSubmatch(line); matches != nil {
+			names := matches[1]
+			// Parse the list of names
+			nameRegex := regexp.MustCompile(`['"]([^'"]+)['"]`)
+			nameMatches := nameRegex.FindAllStringSubmatch(names, -1)
+			for _, m := range nameMatches {
+				exports = append(exports, Export{
+					Name: m[1],
+					Type: "variable",
+					Line: i + 1,
+				})
+			}
+			continue
+		}
+
+		// Top-level function definitions (no leading underscore)
+		if matches := funcRegex.FindStringSubmatch(line); matches != nil {
+			exports = append(exports, Export{
+				Name: matches[1],
+				Type: "function",
+				Line: i + 1,
+			})
+			continue
+		}
+
+		// Top-level class definitions (no leading underscore)
+		if matches := classRegex.FindStringSubmatch(line); matches != nil {
+			exports = append(exports, Export{
+				Name: matches[1],
+				Type: "class",
+				Line: i + 1,
+			})
 		}
 	}
 
