@@ -66,7 +66,7 @@ func TestHelpCommand(t *testing.T) {
 	}
 
 	// Check for main command groups
-	expectedCommands := []string{"context", "nav", "store", "analyze", "chunk"}
+	expectedCommands := []string{"context", "nav", "store", "analyze", "chunk", "structure"}
 	for _, cmd := range expectedCommands {
 		if !strings.Contains(stdout, cmd) {
 			t.Errorf("expected help to contain '%s', got: %s", cmd, stdout)
@@ -616,5 +616,170 @@ func TestDiffFunctions(t *testing.T) {
 	// Should contain some output about functions
 	if !strings.Contains(stdout, "function") && !strings.Contains(stdout, "No function") {
 		t.Errorf("expected functions output, got: %s", stdout)
+	}
+}
+
+// Structure command tests
+
+func TestStructureTree(t *testing.T) {
+	// Create temp directory with structure
+	dir := t.TempDir()
+
+	// Create subdirectories
+	os.MkdirAll(filepath.Join(dir, "src"), 0755)
+	os.MkdirAll(filepath.Join(dir, "pkg"), 0755)
+
+	// Create some files
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() {}"), 0644)
+	os.WriteFile(filepath.Join(dir, "src", "app.go"), []byte("package src"), 0644)
+	os.WriteFile(filepath.Join(dir, "pkg", "handler.go"), []byte("package pkg"), 0644)
+
+	stdout, _, err := runCLI(t, "structure", "tree", dir)
+	if err != nil {
+		t.Fatalf("structure tree failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "src") || !strings.Contains(stdout, "pkg") || !strings.Contains(stdout, "main.go") {
+		t.Errorf("expected tree to show directories and files, got: %s", stdout)
+	}
+}
+
+func TestStructureTreeWithDepth(t *testing.T) {
+	// Create temp directory with nested structure
+	dir := t.TempDir()
+
+	// Create nested directories
+	os.MkdirAll(filepath.Join(dir, "level1", "level2", "level3"), 0755)
+	os.WriteFile(filepath.Join(dir, "level1", "level2", "level3", "deep.go"), []byte("package deep"), 0644)
+
+	// With depth 1, we should not see nested content
+	stdout, _, err := runCLI(t, "structure", "tree", dir, "--depth", "1")
+	if err != nil {
+		t.Fatalf("structure tree --depth failed: %v", err)
+	}
+
+	// Should show level1 but not deep.go
+	if !strings.Contains(stdout, "level1") {
+		t.Errorf("expected to see level1 in output, got: %s", stdout)
+	}
+}
+
+func TestStructureSummary(t *testing.T) {
+	// Create temp directory with structure
+	dir := t.TempDir()
+
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() {}\n"), 0644)
+	os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Test\n"), 0644)
+
+	stdout, _, err := runCLI(t, "structure", "summary", dir)
+	if err != nil {
+		t.Fatalf("structure summary failed: %v", err)
+	}
+
+	// Should contain summary sections
+	if !strings.Contains(stdout, "PROJECT STRUCTURE") {
+		t.Errorf("expected PROJECT STRUCTURE header, got: %s", stdout)
+	}
+	if !strings.Contains(stdout, "Languages") {
+		t.Errorf("expected Languages section, got: %s", stdout)
+	}
+}
+
+func TestStructureFind(t *testing.T) {
+	// Create temp directory with files
+	dir := t.TempDir()
+
+	os.WriteFile(filepath.Join(dir, "app_test.go"), []byte("package main"), 0644)
+	os.WriteFile(filepath.Join(dir, "handler_test.go"), []byte("package main"), 0644)
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main"), 0644)
+
+	stdout, _, err := runCLI(t, "structure", "find", "test", dir)
+	if err != nil {
+		t.Fatalf("structure find failed: %v", err)
+	}
+
+	// Should find the test files
+	if !strings.Contains(stdout, "test") {
+		t.Errorf("expected to find test files, got: %s", stdout)
+	}
+	if !strings.Contains(stdout, "2 match") {
+		t.Errorf("expected 2 matches, got: %s", stdout)
+	}
+}
+
+func TestStructureLargest(t *testing.T) {
+	// Create temp directory with files of different sizes
+	dir := t.TempDir()
+
+	// Create files with different line counts
+	smallFile := "line1\n"
+	mediumFile := "line1\nline2\nline3\nline4\nline5\n"
+	largeFile := strings.Repeat("line\n", 20)
+
+	os.WriteFile(filepath.Join(dir, "small.go"), []byte(smallFile), 0644)
+	os.WriteFile(filepath.Join(dir, "medium.go"), []byte(mediumFile), 0644)
+	os.WriteFile(filepath.Join(dir, "large.go"), []byte(largeFile), 0644)
+
+	stdout, _, err := runCLI(t, "structure", "largest", dir, "--count", "3")
+	if err != nil {
+		t.Fatalf("structure largest failed: %v", err)
+	}
+
+	// Should show files
+	if !strings.Contains(stdout, "Largest Files") {
+		t.Errorf("expected Largest Files header, got: %s", stdout)
+	}
+	if !strings.Contains(stdout, "large.go") {
+		t.Errorf("expected large.go in output, got: %s", stdout)
+	}
+}
+
+func TestStructureTreeJSON(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main"), 0644)
+
+	stdout, _, err := runCLI(t, "structure", "tree", dir, "--json")
+	if err != nil {
+		t.Fatalf("structure tree --json failed: %v", err)
+	}
+
+	// Should be valid JSON
+	if !strings.Contains(stdout, "{") || !strings.Contains(stdout, "name") {
+		t.Errorf("expected JSON output, got: %s", stdout)
+	}
+}
+
+func TestStructureSummaryJSON(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main"), 0644)
+
+	stdout, _, err := runCLI(t, "structure", "summary", dir, "--json")
+	if err != nil {
+		t.Fatalf("structure summary --json failed: %v", err)
+	}
+
+	// Should be valid JSON with directories field
+	if !strings.Contains(stdout, "{") || !strings.Contains(stdout, "directories") {
+		t.Errorf("expected JSON output with directories, got: %s", stdout)
+	}
+}
+
+func TestStructureWithExtensionFilter(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main"), 0644)
+	os.WriteFile(filepath.Join(dir, "script.py"), []byte("print()"), 0644)
+	os.WriteFile(filepath.Join(dir, "readme.md"), []byte("# Test"), 0644)
+
+	stdout, _, err := runCLI(t, "structure", "tree", dir, "--ext", ".go")
+	if err != nil {
+		t.Fatalf("structure tree --ext failed: %v", err)
+	}
+
+	// Should show .go files but not .py or .md
+	if !strings.Contains(stdout, "main.go") {
+		t.Errorf("expected main.go in output, got: %s", stdout)
+	}
+	if strings.Contains(stdout, "script.py") {
+		t.Errorf("should not show script.py when filtering for .go, got: %s", stdout)
 	}
 }

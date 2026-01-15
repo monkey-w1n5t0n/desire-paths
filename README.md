@@ -14,6 +14,7 @@ AI agents need specialized tools to understand code structure, track their work 
 - **Code analysis** - Find dead code, circular dependencies, and complexity hotspots
 - **Token-aware chunking** - Split large files into context-window-friendly chunks
 - **Intelligent diff analysis** - Structured diffs with impact analysis for code changes
+- **Project structure visualization** - Tree views and summaries optimized for AI context
 - **Multi-language support** - Works with Go, TypeScript, JavaScript, and Python codebases
 
 ## Installation
@@ -795,6 +796,166 @@ Modified Functions:
 Total: 3 function(s)
 ```
 
+### `desire-paths structure`
+
+Project structure visualization for understanding codebase organization. Helps AI agents quickly grasp directory layout, entry points, and file distribution.
+
+Aliases: `tree`, `struct`
+
+#### `structure tree [path]`
+
+Display the project structure as a visual tree with file metrics.
+
+```bash
+# Show full tree of current directory
+desire-paths structure tree
+
+# Show tree with limited depth
+desire-paths structure tree ./src --depth 3
+
+# Filter by file extensions
+desire-paths structure tree --ext ".go,.ts"
+
+# Show hidden files
+desire-paths structure tree --hidden
+
+# Output as JSON
+desire-paths structure tree --json
+```
+
+**Flags:**
+- `--depth <N>` - Maximum depth (0 = unlimited, default: 0)
+- `--hidden` - Show hidden files
+- `--dirs` - Show only directories
+- `--ext <exts>` - Filter by extensions (comma-separated)
+- `--ignore <patterns>` - Additional ignore patterns (comma-separated)
+- `--json` - Output in JSON format
+
+**Example output:**
+
+```
+myproject/ (5 files)
+├── cmd/
+│   └── server/
+│       ├── main.go (45 lines) [entry]
+│       └── config.go (82 lines)
+├── internal/
+│   ├── handlers/
+│   │   └── api.go (156 lines)
+│   └── models/
+│       └── user.go (78 lines)
+├── go.mod (12 lines)
+└── README.md (234 lines)
+```
+
+#### `structure summary [path]`
+
+Generate a token-efficient summary of project structure, optimized for AI context windows.
+
+```bash
+# Get project summary
+desire-paths structure summary
+
+# Summarize specific directory
+desire-paths structure summary ./pkg
+
+# Output as JSON
+desire-paths structure summary --json
+```
+
+**Flags:**
+- `--depth <N>` - Maximum depth for directory listing (default: 3)
+- `--json` - Output in JSON format
+
+**Example output:**
+
+```
+PROJECT STRUCTURE
+========================================
+
+Entry Points:
+  • cmd/server/main.go
+
+Languages:
+  • go: 32 files, 4,567 lines
+  • typescript: 18 files, 2,345 lines
+  • markdown: 3 files, 456 lines
+
+Key Directories:
+  • cmd/ (2 files)
+  • internal/ (15 files)
+  • pkg/ (12 files)
+  • web/src/ (18 files)
+```
+
+#### `structure find <pattern> [path]`
+
+Search for files matching a name pattern.
+
+```bash
+# Find test files
+desire-paths structure find "test"
+
+# Find specific file types
+desire-paths structure find "*.go"
+
+# Find in specific directory
+desire-paths structure find "handler" ./pkg
+
+# Output as JSON
+desire-paths structure find "test" --json
+```
+
+**Flags:**
+- `--json` - Output in JSON format
+
+**Example output:**
+
+```
+Files matching 'test':
+------------------------------------------------------------
+  📄 internal/handlers/api_test.go (234 lines)
+  📄 internal/models/user_test.go (189 lines)
+  📄 pkg/auth/auth_test.go (156 lines)
+
+Found 3 match(es)
+```
+
+#### `structure largest [path]`
+
+Show the largest files by line count, useful for identifying complex files.
+
+```bash
+# Show top 10 largest files
+desire-paths structure largest
+
+# Show top 5 largest files
+desire-paths structure largest --count 5
+
+# Check specific directory
+desire-paths structure largest ./pkg -n 3
+
+# Output as JSON
+desire-paths structure largest --json
+```
+
+**Flags:**
+- `--count, -n <N>` - Number of files to show (default: 10)
+- `--json` - Output in JSON format
+
+**Example output:**
+
+```
+Top 10 Largest Files by Line Count:
+============================================================
+  1. internal/server/handler.go
+     go | 456 lines | 12.3 KB
+  2. pkg/processor/worker.go
+     go | 389 lines | 9.8 KB
+  3. web/src/App.tsx
+     typescript | 312 lines | 8.2 KB
+```
+
 ### `desire-paths analyze`
 
 Analyze code for various issues and patterns. Provides tools to understand and improve codebase quality.
@@ -1199,6 +1360,7 @@ desire-paths/
 │       ├── analyze.go      # Analysis commands
 │       ├── chunk.go        # Chunking commands
 │       ├── diff.go         # Diff commands
+│       ├── structure.go    # Structure commands
 │       └── util.go         # Utility functions
 ├── internal/
 │   ├── config/             # Configuration management
@@ -1211,7 +1373,8 @@ desire-paths/
 │       ├── nav/            # Navigation tools
 │       ├── analyze/        # Analysis tools
 │       ├── chunk/          # Token-aware file chunking
-│       └── diff/           # Intelligent diff generation
+│       ├── diff/           # Intelligent diff generation
+│       └── structure/      # Project structure visualization
 ├── go.mod
 └── README.md
 ```
