@@ -66,7 +66,7 @@ func TestHelpCommand(t *testing.T) {
 	}
 
 	// Check for main command groups
-	expectedCommands := []string{"context", "nav", "store", "analyze", "chunk", "structure"}
+	expectedCommands := []string{"context", "nav", "store", "analyze", "chunk", "structure", "search"}
 	for _, cmd := range expectedCommands {
 		if !strings.Contains(stdout, cmd) {
 			t.Errorf("expected help to contain '%s', got: %s", cmd, stdout)
@@ -781,5 +781,154 @@ func TestStructureWithExtensionFilter(t *testing.T) {
 	}
 	if strings.Contains(stdout, "script.py") {
 		t.Errorf("should not show script.py when filtering for .go, got: %s", stdout)
+	}
+}
+
+// Search command tests
+
+func TestSearchCode(t *testing.T) {
+	// Create temp directory with code
+	dir := t.TempDir()
+
+	goCode := `package main
+
+// ProcessData handles data processing
+func ProcessData() error {
+	return nil
+}
+`
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte(goCode), 0644)
+
+	stdout, _, err := runCLI(t, "search", "code", "ProcessData", dir)
+	if err != nil {
+		t.Fatalf("search code failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "ProcessData") {
+		t.Errorf("expected to find ProcessData, got: %s", stdout)
+	}
+}
+
+func TestSearchCodeRegex(t *testing.T) {
+	dir := t.TempDir()
+
+	goCode := `package main
+
+func handleRequest() {}
+func handleResponse() {}
+func processData() {}
+`
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte(goCode), 0644)
+
+	stdout, _, err := runCLI(t, "search", "code", "handle.*", dir, "--regex")
+	if err != nil {
+		t.Fatalf("search code --regex failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "handle") {
+		t.Errorf("expected to find handle matches, got: %s", stdout)
+	}
+}
+
+func TestSearchTodo(t *testing.T) {
+	dir := t.TempDir()
+
+	goCode := `package main
+
+// TODO: implement this
+func main() {
+	// FIXME: broken code
+}
+`
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte(goCode), 0644)
+
+	stdout, _, err := runCLI(t, "search", "todo", dir)
+	if err != nil {
+		t.Fatalf("search todo failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "TODO") && !strings.Contains(stdout, "FIXME") {
+		t.Errorf("expected to find TODO/FIXME markers, got: %s", stdout)
+	}
+}
+
+func TestSearchTodoSummary(t *testing.T) {
+	dir := t.TempDir()
+
+	goCode := `package main
+
+// TODO: one
+// TODO: two
+// FIXME: three
+func main() {}
+`
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte(goCode), 0644)
+
+	stdout, _, err := runCLI(t, "search", "todo", dir, "--summary")
+	if err != nil {
+		t.Fatalf("search todo --summary failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "SUMMARY") || !strings.Contains(stdout, "marker") {
+		t.Errorf("expected summary output, got: %s", stdout)
+	}
+}
+
+func TestSearchRefs(t *testing.T) {
+	dir := t.TempDir()
+
+	goCode := `package main
+
+func processData() {}
+
+func main() {
+	processData()
+	processData()
+}
+`
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte(goCode), 0644)
+
+	stdout, _, err := runCLI(t, "search", "refs", "processData", dir)
+	if err != nil {
+		t.Fatalf("search refs failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "processData") {
+		t.Errorf("expected to find processData references, got: %s", stdout)
+	}
+}
+
+func TestSearchCodeJSON(t *testing.T) {
+	dir := t.TempDir()
+
+	goCode := `package main
+func main() {}
+`
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte(goCode), 0644)
+
+	stdout, _, err := runCLI(t, "search", "code", "main", dir, "--json")
+	if err != nil {
+		t.Fatalf("search code --json failed: %v", err)
+	}
+
+	// Should be valid JSON
+	if !strings.Contains(stdout, "{") || !strings.Contains(stdout, "results") {
+		t.Errorf("expected JSON output, got: %s", stdout)
+	}
+}
+
+func TestSearchCodeWithExtension(t *testing.T) {
+	dir := t.TempDir()
+
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n// test\n"), 0644)
+	os.WriteFile(filepath.Join(dir, "app.py"), []byte("# test\n"), 0644)
+
+	stdout, _, err := runCLI(t, "search", "code", "test", dir, "--ext", ".go")
+	if err != nil {
+		t.Fatalf("search code --ext failed: %v", err)
+	}
+
+	if !strings.Contains(stdout, "main.go") {
+		t.Errorf("expected to find main.go, got: %s", stdout)
 	}
 }

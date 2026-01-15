@@ -14,6 +14,7 @@ AI agents need specialized tools to understand code structure, track their work 
 - **Code analysis** - Find dead code, circular dependencies, and complexity hotspots
 - **Token-aware chunking** - Split large files into context-window-friendly chunks
 - **Intelligent diff analysis** - Structured diffs with impact analysis for code changes
+- **Semantic code search** - Find code patterns with context awareness and relevance ranking
 - **Project structure visualization** - Tree views and summaries optimized for AI context
 - **Multi-language support** - Works with Go, TypeScript, JavaScript, and Python codebases
 
@@ -796,6 +797,161 @@ Modified Functions:
 Total: 3 function(s)
 ```
 
+### `desire-paths search`
+
+Intelligent code search with semantic context. Unlike grep, understands code structure and provides relevant context for each match.
+
+Aliases: `find`, `grep`
+
+#### `search code <query> [path]`
+
+Search for text or regex patterns in code with semantic context.
+
+```bash
+# Basic search
+desire-paths search code "handleError"
+
+# Search with regex
+desire-paths search code "func.*Handler" --regex
+
+# Case-sensitive search
+desire-paths search code "Config" --case-sensitive
+
+# Filter by match type
+desire-paths search code "validate" --types function,comment
+
+# Output as JSON
+desire-paths search code "process" --json
+
+# Show only summary
+desire-paths search code "error" --summary
+```
+
+**Flags:**
+- `--case-sensitive` - Case-sensitive search (default: false)
+- `--regex` - Treat query as regex
+- `--context <N>` - Lines of context around matches (default: 3)
+- `--max <N>` - Maximum results (default: 100)
+- `--ext <exts>` - File extensions (comma-separated)
+- `--types <types>` - Filter by: function, type, variable, comment, string, import, code
+- `--json` - Output as JSON
+- `--summary` - Show only summary
+
+**Example output:**
+
+```
+FILE: pkg/auth/handler.go (go)
+------------------------------------------------------------
+  Line 45 [func ValidateToken] (function)
+    // ValidateToken checks if a token is valid
+  → ValidateToken
+    	token, err := parseToken(tokenStr)
+
+SEARCH SUMMARY
+============================================================
+Total matches: 5
+Files with matches: 2
+
+Matches by type:
+  • function: 3
+  • comment: 2
+
+Top files:
+  • pkg/auth/handler.go: 3 matches
+  • internal/auth/token.go: 2 matches
+```
+
+#### `search def <symbol> [path]`
+
+Find where a symbol (function, type, variable) is defined.
+
+```bash
+# Find function definition
+desire-paths search def ProcessPayment
+
+# Find type definition
+desire-paths search def UserService ./pkg
+
+# Output as JSON
+desire-paths search def "Handler" --json
+```
+
+**Flags:**
+- `--context <N>` - Lines of context (default: 3)
+- `--max <N>` - Maximum results (default: 50)
+- `--ext <exts>` - File extensions (comma-separated)
+- `--json` - Output as JSON
+
+#### `search refs <symbol> [path]`
+
+Find all places where a symbol is used (not defined).
+
+```bash
+# Find all usages of a function
+desire-paths search refs ProcessPayment
+
+# Find usages in specific directory
+desire-paths search refs "userID" ./internal
+
+# Show only summary
+desire-paths search refs Handler --summary
+```
+
+**Flags:**
+- `--context <N>` - Lines of context (default: 2)
+- `--max <N>` - Maximum results (default: 100)
+- `--ext <exts>` - File extensions (comma-separated)
+- `--json` - Output as JSON
+- `--summary` - Show only summary
+
+#### `search todo [path]`
+
+Find TODO, FIXME, HACK, XXX, BUG, and DEPRECATED markers.
+
+```bash
+# Find all code markers
+desire-paths search todo
+
+# Find markers in specific directory
+desire-paths search todo ./pkg
+
+# Show only summary
+desire-paths search todo --summary
+
+# Output as JSON
+desire-paths search todo --json
+```
+
+**Flags:**
+- `--context <N>` - Lines of context (default: 1)
+- `--max <N>` - Maximum results (default: 100)
+- `--json` - Output as JSON
+- `--summary` - Show only summary
+
+**Example output:**
+
+```
+CODE MARKERS
+============================================================
+Found 8 marker(s)
+
+TODO (5):
+----------------------------------------
+  pkg/auth/handler.go:45
+    // TODO: Add rate limiting
+    [in func ValidateToken]
+
+  internal/db/queries.go:123
+    // TODO: Optimize this query
+    [in func GetUserByID]
+
+FIXME (3):
+----------------------------------------
+  pkg/api/routes.go:78
+    // FIXME: Handle edge case
+    [in func RegisterRoutes]
+```
+
 ### `desire-paths structure`
 
 Project structure visualization for understanding codebase organization. Helps AI agents quickly grasp directory layout, entry points, and file distribution.
@@ -1361,6 +1517,7 @@ desire-paths/
 │       ├── chunk.go        # Chunking commands
 │       ├── diff.go         # Diff commands
 │       ├── structure.go    # Structure commands
+│       ├── search.go       # Search commands
 │       └── util.go         # Utility functions
 ├── internal/
 │   ├── config/             # Configuration management
@@ -1374,7 +1531,8 @@ desire-paths/
 │       ├── analyze/        # Analysis tools
 │       ├── chunk/          # Token-aware file chunking
 │       ├── diff/           # Intelligent diff generation
-│       └── structure/      # Project structure visualization
+│       ├── structure/      # Project structure visualization
+│       └── search/         # Semantic code search
 ├── go.mod
 └── README.md
 ```
